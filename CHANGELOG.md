@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 ### Added
 
 - Meteocat (Servei Meteorològic de Catalunya) as the weather provider of
@@ -16,3 +18,6 @@ uses [semantic versioning](https://semver.org/).
   read from Meteocat, each plan spread over the month; 429 pauses its plan
   only; a plan the key lacks is held 24 hours.
 - "Test Meteocat": reads the quotas of the key (counted in no plan).
+
+[Unreleased]: https://github.com/LM1LC3N7/gladys-meteocat/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/LM1LC3N7/gladys-meteocat/releases/tag/v0.1.1
