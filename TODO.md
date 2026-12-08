@@ -77,3 +77,7 @@
 
 - Weather alerts (SMP, Situació Meteorològica de Perill) when the pivot alerts are worth one more request.
 - UV index (`/pronostic/v1/uvi/{municipality}`); `is_day` from the sun position.
+
+## Next patch
+
+Review r2 minors: redundant condition in budget.js roll, unrecognised plan names or a >1-day stop across the 1st keep the 2-call reserve until next month, document that a corrupted /data loses the 429 pause.
