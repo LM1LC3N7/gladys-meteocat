@@ -1,0 +1,170 @@
+[
+  {
+    "name": "refusal: needs the quotas AND the data",
+    "file": "src/app.js",
+    "from": "if (this.forbidden.quotas && this.forbidden.data) {",
+    "to": "if (this.forbidden.data) {"
+  },
+  {
+    "name": "refusal: the quotas tried twice",
+    "file": "src/app.js",
+    "from": "if (!retried) return this.call(name, url, cfg, gen, { deadline, test, retried: true });",
+    "to": "if (false) return this.call(name, url, cfg, gen, { deadline, test, retried: true });"
+  },
+  {
+    "name": "refusal: exact while running",
+    "file": "src/app.js",
+    "from": "    if (this.refusedId !== null) return this.refusedId === cfg.value.keyId;\n",
+    "to": ""
+  },
+  {
+    "name": "refusal: both marks after a restart",
+    "file": "src/app.js",
+    "from": "marks.a === this.state.refused.a && marks.b === this.state.refused.b",
+    "to": "marks.a === this.state.refused.a"
+  },
+  {
+    "name": "refusal: cleared for a new key",
+    "file": "src/app.js",
+    "from": "if (this.state?.refused && keyId && !this.isRefused(this.config)) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "refusal: a success resets the streak",
+    "file": "src/app.js",
+    "from": "    if (res.status === 200) {\n      this.forbidden = { quotas: false, data: false };\n",
+    "to": "    if (res.status === 200) {\n"
+  },
+  {
+    "name": "refusal: a proxy page is not Meteocat",
+    "file": "src/meteocat.js",
+    "from": "if (message === undefined) return null;",
+    "to": "if (message === undefined) return 'forbidden';"
+  },
+  {
+    "name": "budget: reserve after an unreadable count",
+    "file": "src/budget.js",
+    "from": "if (this.suspect) left = Math.min(left, RESERVE - this.sinceSuspect);",
+    "to": ""
+  },
+  {
+    "name": "budget: the month never goes back",
+    "file": "src/budget.js",
+    "from": "if (month > this.month) {",
+    "to": "if (month !== this.month) {"
+  },
+  {
+    "name": "budget: margin on the quota told",
+    "file": "src/budget.js",
+    "from": "this.remote.left - QUOTA_MARGIN - (this.n - this.remote.nAtRead)",
+    "to": "this.remote.left - (this.n - this.remote.nAtRead)"
+  },
+  {
+    "name": "budget: the told count never lowers ours",
+    "file": "src/budget.js",
+    "from": "if (all > this.n) this.n = all;",
+    "to": "this.n = all;"
+  },
+  {
+    "name": "budget: reached at the limit",
+    "file": "src/budget.js",
+    "from": "    return this.left(serverMs, budget) > 0;",
+    "to": "    return this.left(serverMs, budget) >= 0;"
+  },
+  {
+    "name": "pace: spread over the month",
+    "file": "src/app.js",
+    "from": "      if (wait > 0) return T.paced(plan, wait);\n",
+    "to": ""
+  },
+  {
+    "name": "write: counted on disk before it leaves",
+    "file": "src/app.js",
+    "from": "const written = await this.persistWithin(SAVE_WAIT);",
+    "to": "const written = true;"
+  },
+  {
+    "name": "write: nothing before a first write",
+    "file": "src/app.js",
+    "from": "  useWriteReserve() {\n    if (!this.written) return T.notWritable;\n",
+    "to": "  useWriteReserve() {\n"
+  },
+  {
+    "name": "429: pauses its plan only",
+    "file": "src/app.js",
+    "from": "throw new TextError(T.paused429(plan, ms), { scope: 'plan', plan });",
+    "to": "throw new TextError(T.paused429(plan, ms));"
+  },
+  {
+    "name": "5xx: the item only",
+    "file": "src/app.js",
+    "from": "    throw new TextError(T.failed(reason, PAUSE_MIN), { scope: 'item', failed: true, reason });\n  }\n\n  // --- the reference",
+    "to": "    throw new TextError(T.failed(reason, PAUSE_MIN), { failed: true, reason });\n  }\n\n  // --- the reference"
+  },
+  {
+    "name": "5xx: doubling",
+    "file": "src/app.js",
+    "from": "step = prev?.step ? Math.min(prev.step * 2, PAUSE_MAX_ERROR) : PAUSE_MIN;",
+    "to": "step = PAUSE_MIN;"
+  },
+  {
+    "name": "plan: missing from the quotas is held",
+    "file": "src/app.js",
+    "from": "} else if (plan !== 'referencia') {",
+    "to": "} else if (false) {"
+  },
+  {
+    "name": "plan: a 403 hold kept",
+    "file": "src/app.js",
+    "from": "      this.holds[plan] = this.monotonic() + NOT_IN_PLAN_HOLD;\n      this.quotaDue = true;",
+    "to": "      this.quotaDue = true;"
+  },
+  {
+    "name": "fresh: no observation older than 2 hours",
+    "file": "src/app.js",
+    "from": "if (!observedSlot || !(age <= STALE.observed)) {",
+    "to": "if (!observedSlot) {"
+  },
+  {
+    "name": "values: a reading marked N",
+    "file": "src/pivot.js",
+    "from": "      if (r.estat === 'N') continue; // invalid after the quality control\n",
+    "to": ""
+  },
+  {
+    "name": "values: no pressure up high",
+    "file": "src/pivot.js",
+    "from": "Number.isFinite(altitude) && altitude <= PRESSURE_MAX_ALTITUDE ? pick('pressure') : undefined",
+    "to": "pick('pressure')"
+  },
+  {
+    "name": "values: other readings near the temperature",
+    "file": "src/pivot.js",
+    "from": "Math.abs(latest[field].end - at) <= 3600_000",
+    "to": "true"
+  },
+  {
+    "name": "values: strict numbers",
+    "file": "src/pivot.js",
+    "from": "if (typeof v === 'string' && /^-?\\d{1,6}(\\.\\d{1,6})?$/.test(v.trim())) return Number(v);",
+    "to": "if (typeof v === 'string') return Number(v);"
+  },
+  {
+    "name": "place: outside Catalonia",
+    "file": "src/app.js",
+    "from": "municipality = nearest(list, p, MAX_MUNICIPALITY_KM)?.code;",
+    "to": "municipality = nearest(list, p, Infinity)?.code;"
+  },
+  {
+    "name": "spacing: CALL_GAP",
+    "file": "src/app.js",
+    "from": "const gap = this.lastSent + CALL_GAP - this.monotonic();",
+    "to": "const gap = 0;"
+  },
+  {
+    "name": "stop: cuts the spacing wait",
+    "file": "src/app.js",
+    "from": "      if (this.closed) throw new TextError(T.stopped);\n      if (deadline - this.monotonic() < MIN_CALL_TIME) throw new TextError(T.noTime);\n      return await fn();",
+    "to": "      if (deadline - this.monotonic() < MIN_CALL_TIME) throw new TextError(T.noTime);\n      return await fn();"
+  }
+]

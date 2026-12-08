@@ -1,177 +1,148 @@
 {
   "manifest_version": 1,
-  "type": "device",
-  "name": "Demo Devices Template",
+  "type": "weather",
+  "name": "Catalonia weather (Meteocat)",
   "description": {
-    "en": "Starter template showing sensors, a switch, a dimmable light and a smart plug.",
-    "fr": "Template de démarrage : capteurs, interrupteur, lampe variable et prise connectée."
+    "en": "Unofficial: Catalan weather stations and forecasts of Meteocat, with your own free API key.",
+    "fr": "Non officiel : stations et prévisions météo catalanes de Meteocat, avec votre clé d'API gratuite."
   },
-  "version": "1.0.0",
-  "docker_image": "ghcr.io/gladysassistant/integration-template-js:1.0.0",
-  "gladys_version": ">=5.1.0",
-  "cover_image": "https://raw.githubusercontent.com/GladysAssistant/integration-template-js/master/cover.png",
-  "categories": ["lighting", "security", "environment"],
-  "transports": ["local", "cloud"],
+  "version": "0.1.0",
+  "docker_image": "ghcr.io/lm1lc3n7/gladys-meteocat:0.1.0",
+  "gladys_version": ">=5.3.0",
+  "cover_image": "https://raw.githubusercontent.com/LM1LC3N7/gladys-meteocat/main/cover.png",
+  "categories": ["environment"],
+  "countries": ["ES"],
+  "transports": ["cloud"],
+  "location": true,
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": { "en": "Meteocat in Gladys", "fr": "Meteocat dans Gladys" },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "Unofficial connector, not affiliated with nor endorsed by the Servei Meteorològic de Catalunya (Meteocat). It makes Meteocat the weather provider of Gladys for a house in Catalonia: the last observation of the nearest XEMA station, the hourly forecast (72 h) and the 8-day forecast of your municipality. It needs your own API key: the free \"Accés ciutadà\" (personal use, requested with a form, answer within 7 days). The requests of each plan are counted per month and spread over the month, under the quotas Meteocat gives. Data: Servei Meteorològic de Catalunya, for your personal use only (no redistribution).",
+        "fr": "Connecteur non officiel, sans lien avec le Servei Meteorològic de Catalunya (Meteocat) ni approuvé par lui. Il fait de Meteocat le fournisseur météo de Gladys pour une maison en Catalogne : la dernière observation de la station XEMA la plus proche, les prévisions horaires (72 h) et à 8 jours de votre municipalité. Il faut votre propre clé d'API : l'« Accés ciutadà » gratuit (usage personnel, demandé par formulaire, réponse sous 7 jours). Les requêtes de chaque plan sont comptées par mois et réparties sur le mois, sous les quotas donnés par Meteocat. Données : Servei Meteorològic de Catalunya, pour votre usage personnel seulement (pas de rediffusion)."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://apidocs.meteocat.gencat.cat/documentacio/acces-ciutada-i-administracio/",
+          "label": { "en": "Ask Meteocat for a key", "fr": "Demander une clé à Meteocat" }
+        },
+        {
+          "url": "https://apidocs.meteocat.gencat.cat/",
+          "label": { "en": "Meteocat API (official)", "fr": "API Meteocat (officielle)" }
+        },
+        {
+          "url": "https://github.com/LM1LC3N7/gladys-meteocat/blob/main/docs/fr.md",
+          "label": { "en": "Guide (French)", "fr": "Guide (français)" }
+        },
+        {
+          "url": "https://github.com/LM1LC3N7/gladys-meteocat/blob/main/docs/en.md",
+          "label": { "en": "Guide (English)", "fr": "Guide (anglais)" }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
+      "key": "api_key",
+      "type": "secret",
+      "label": { "en": "API key", "fr": "Clé d'API" },
       "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
+        "en": "The key in the e-mail of Meteocat. Kept by Gladys in its database, never shown again; sent only to Meteocat (api.meteo.cat), in the x-api-key header of each request, never written to a log.",
+        "fr": "La clé reçue dans le courriel de Meteocat. Gardée par Gladys dans sa base, jamais réaffichée ; envoyée seulement à Meteocat (api.meteo.cat), dans l'en-tête x-api-key de chaque requête, jamais écrite dans un journal."
       },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
-      "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
+      "required": true
     },
     {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
+      "key": "municipality",
+      "type": "string",
+      "label": { "en": "Municipality code (optional)", "fr": "Code de municipalité (facultatif)" },
       "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
+        "en": "Empty: the municipality nearest to the house (within 25 km). Otherwise the 6-digit code of Meteocat (INE code), e.g. 080193 for Barcelona.",
+        "fr": "Vide : la municipalité la plus proche de la maison (à moins de 25 km). Sinon le code INE de Meteocat (six positions), par ex. 080193 pour Barcelone."
       },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
-      "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
+      "placeholder": { "en": "e.g. 080193", "fr": "ex. 080193" },
+      "required": false
     },
     {
-      "key": "unit",
-      "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
-      "required": false,
-      "default": "celsius",
-      "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
-      ]
-    },
-    {
-      "key": "poll_frequency",
-      "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
+      "key": "station",
+      "type": "string",
+      "label": { "en": "XEMA station code (optional)", "fr": "Code de station XEMA (facultatif)" },
       "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
+        "en": "Empty: the operating station nearest to the house (within 30 km). Otherwise its 2-character code, shown on meteo.cat, e.g. X4.",
+        "fr": "Vide : la station en service la plus proche de la maison (à moins de 30 km). Sinon son code à 2 caractères, affiché sur meteo.cat, par ex. X4."
+      },
+      "placeholder": { "en": "e.g. X4", "fr": "ex. X4" },
+      "required": false
+    },
+    {
+      "key": "refresh_minutes",
+      "type": "number",
+      "label": {
+        "en": "Observation interval (minutes)",
+        "fr": "Intervalle des observations (minutes)"
+      },
+      "description": {
+        "en": "The station is read at most once per interval (it measures every 30 minutes). The hourly forecast is read at most every 6 hours, the 8-day forecast every 12 hours (Meteocat updates them twice and once a day).",
+        "fr": "La station est lue au plus une fois par intervalle (elle mesure toutes les 30 minutes). Les prévisions horaires sont lues au plus toutes les 6 heures, celles à 8 jours toutes les 12 heures (Meteocat les met à jour deux fois et une fois par jour)."
       },
       "required": false,
-      "default": 300,
-      "min": 60,
-      "max": 3600
+      "default": 60,
+      "min": 30,
+      "max": 360
+    },
+    {
+      "key": "hourly",
+      "type": "boolean",
+      "label": { "en": "Hourly forecast", "fr": "Prévisions horaires" },
+      "description": {
+        "en": "The next 24 hours, hour by hour; it also gives the sky of the current conditions (stations do not observe it). About 4 requests of the Predicció plan a day.",
+        "fr": "Les 24 prochaines heures, heure par heure ; elles donnent aussi le ciel des conditions actuelles (les stations ne l'observent pas). Environ 4 requêtes du plan Predicció par jour."
+      },
+      "required": false,
+      "default": true
+    },
+    {
+      "key": "xema_budget",
+      "type": "number",
+      "label": {
+        "en": "XEMA budget (requests per month)",
+        "fr": "Budget XEMA (requêtes par mois)"
+      },
+      "description": {
+        "en": "Requests of the XEMA plan (observations) allowed per calendar month, spread over the month. The quota Meteocat gives lowers it, never raises it. One house read every 60 minutes: about 745 a month.",
+        "fr": "Requêtes du plan XEMA (observations) permises par mois civil, réparties sur le mois. Le quota donné par Meteocat l'abaisse, jamais ne le relève. Une maison lue toutes les 60 minutes : environ 745 par mois."
+      },
+      "required": false,
+      "default": 800,
+      "min": 20,
+      "max": 100000
+    },
+    {
+      "key": "prediccio_budget",
+      "type": "number",
+      "label": {
+        "en": "Predicció budget (requests per month)",
+        "fr": "Budget Predicció (requêtes par mois)"
+      },
+      "description": {
+        "en": "Requests of the Predicció plan (forecasts) allowed per calendar month, spread over the month. The quota Meteocat gives lowers it, never raises it. One house with the hourly forecast: about 190 a month.",
+        "fr": "Requêtes du plan Predicció (prévisions) permises par mois civil, réparties sur le mois. Le quota donné par Meteocat l'abaisse, jamais ne le relève. Une maison avec les prévisions horaires : environ 190 par mois."
+      },
+      "required": false,
+      "default": 200,
+      "min": 20,
+      "max": 100000
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
-      "timeout_seconds": 30
-    },
-    {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
-    }
-  ],
-  "scene_triggers": [
-    {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
+      "key": "test_connection",
+      "timeout_seconds": 30,
+      "label": { "en": "Test Meteocat", "fr": "Tester Meteocat" },
       "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
-      },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
-        },
-        {
-          "key": "target",
-          "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
-          "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
-          ]
-        }
-      ],
-      "variables": [
-        {
-          "key": "target",
-          "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
-        }
-      ]
-    }
-  ],
-  "scene_actions": [
-    {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
-      },
-      "timeout_seconds": 15,
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ],
-      "outputs": [
-        {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
-        }
-      ]
-    }
-  ],
-  "widgets": [
-    {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
-      "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
-      },
-      "icon": "activity",
-      "action_timeout_seconds": 15
+        "en": "Reads the quotas of this key at Meteocat (a request counted in no plan): says whether the key is accepted and how many requests are left this month in each plan. Once per 30 s at most.",
+        "fr": "Lit les quotas de cette clé chez Meteocat (une requête comptée dans aucun plan) : indique si la clé est acceptée et combien de requêtes restent ce mois-ci dans chaque plan. Une fois par 30 s au plus."
+      }
     }
   ]
 }

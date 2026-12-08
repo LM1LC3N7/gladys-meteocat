@@ -1,61 +1,87 @@
-# Demo Devices Template
+# Catalonia weather (Meteocat) for Gladys
 
-This is the user documentation of the integration. Gladys re-hosts this file
-and shows a permanent **Documentation** link to it in the Configuration screen
-(in the user's language, with English as the fallback) — it is when
-configuring that the user needs it most. Keep the short onboarding hints in
-the `section` blocks of the manifest `config_schema`; put the long
-step-by-step (screenshots, troubleshooting…) here.
+**Unofficial** integration, not affiliated with nor endorsed by the Servei Meteorològic de Catalunya. Meteocat
+and its logo are trademarks of the Servei Meteorològic de Catalunya; this integration is unofficial, not
+affiliated with nor approved by the Servei Meteorològic de Catalunya. Its logo is not used: the legal notice of
+meteo.cat forbids any use of its logos without authorisation.
 
-## What you get
+It makes Meteocat the weather provider of Gladys for a house in Catalonia:
 
-Six demo devices show up after installation: a weather station (real data
-from Open-Meteo), a switch, a dimmable light, a smart plug with power
-metering, a motion sensor and a camera.
+- the **current conditions**: the last reading of the nearest automatic station of the XEMA network
+  (temperature, humidity, wind, gust; pressure only for a station under 100 m, the widget expects sea-level
+  pressure); the sky comes from the hourly forecast of that hour (stations do not observe it);
+- the **hourly forecast** (next 24 hours kept by Gladys) and the **8-day forecast** of your municipality.
 
-## Configuration
+Data: Servei Meteorològic de Catalunya (Meteocat), through its official API
+(<https://apidocs.meteocat.gencat.cat>). The status of the integration shows the source and the time of the
+observation, as the conditions of use ask.
 
-1. Open the **Configuration** tab of the integration.
-2. Set the **latitude** and **longitude** the demo weather station should
-   observe (they default to Paris), and pick your temperature unit.
-   The **refresh interval** sets how often the weather station and the
-   plug's power are read: every 5 minutes by default, every minute at most.
-3. Save: the devices appear in the **Discovery** tab, ready to be added.
+> Never tested with a real Meteocat key: written from the official API documentation and checked against fake
+> servers built from it. Please report what you see with a real key.
 
-The **Prefer the local connection** toggle drives the demo plug: it reports
-the channel it actually uses as a badge (local or cloud), with an orange dot
-when it runs degraded (local refused, cloud fallback).
+## 1. Get a key ("Accés ciutadà")
 
-## Actions
+1. Fill in the form at <https://apidocs.meteocat.gencat.cat/documentacio/acces-ciutada-i-administracio/>
+   (name, NIF, e-mail, reason; choose the plans **Dades de la XEMA** and **Dades de Predicció**).
+2. Meteocat answers within 7 days with the key and the steps to activate it.
 
-- **Test the weather provider** — performs a live request to Open-Meteo and
-  shows the current temperature and humidity under the button.
-- **Identify a device** — pick one of your devices in the list and it will
-  signal itself (the demo light "blinks" in the logs).
+The citizen access is free and for **personal use**: the data must not be passed on to third parties, nor
+altered, and the source must be cited. Gladys shows the data to you only.
 
-## Scenes
+## 2. Configure
 
-The integration adds its own cards to the scene editor (Gladys 5.1 or
-later), under the **Integrations** category:
+| Field                                  | What it does                                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| API key                                | The key of the e-mail. Kept by Gladys in its database, never shown again, sent only to Meteocat. |
+| Municipality code (optional)           | Empty: the municipality nearest to the house (25 km at most). Otherwise its INE code (`080193`). |
+| XEMA station code (optional)           | Empty: the operating station nearest to the house (30 km at most). Otherwise its code (`X4`).    |
+| Observation interval (minutes)         | 30 to 360, 60 by default: the station is read at most once per interval.                         |
+| Hourly forecast                        | On by default: read at most every 6 hours (Meteocat updates it about 5:00 and 17:00).            |
+| XEMA budget / Predicció budget (month) | Requests allowed per calendar month in each plan (800 and 200 by default).                       |
 
-- **Motion detected** (trigger) — starts the scene when a demo motion sensor
-  sees something move. Optionally pick the sensor and what moved (person,
-  animal); left empty, any detection matches. The following actions can
-  read what moved with `{{triggerEvent.data.target}}`.
-- **Identify a device** (action) — makes the chosen device signal itself.
-  It returns whether the device could signal itself, so the following
-  actions can depend on it.
+The 8-day forecast is read at most every 12 hours (updated once a day from 8:00). The lists of municipalities
+and stations and the sky symbols are read once a month.
 
-## Dashboard
+The house must have coordinates in Gladys (Settings, Houses). A house outside Catalonia gets no answer from
+this integration: Gladys uses its next weather provider.
 
-Add the **Demo status** widget to a dashboard: it shows the live
-temperature of the weather station and the power of the office plug, the
-connection the plug currently uses (orange when degraded) and the observed
-location. Its **Identify the light** button makes the demo light signal
-itself.
+## 3. Quotas
 
-## Troubleshooting
+Meteocat counts the requests of each plan per calendar month (back to full on the 1st at 00:00 UTC). The
+integration:
 
-The integration logs everything it does: check the integration logs from the
-Gladys UI (or `docker logs` on the host) with `LOG_LEVEL=debug` for the full
-detail.
+- reads the quotas of the key (`/quotes/v1/consum-actual`, counted in no plan) at start, every 6 hours and
+  after a 403 or a 429; the limit of a plan is the lower of your budget and what Meteocat says is left
+  (minus 3, its count lags a few minutes);
+- spreads each plan over the month: at any time, at most the share of the month elapsed plus 4 requests;
+- counts each request in `/data` before it leaves; one request at a time, 1.1 s apart;
+- after a 429, pauses that plan only (`Retry-After`, else 15 minutes doubled, 6 hours at most).
+
+One house, default settings: about 745 XEMA and 190 Predicció requests a month.
+
+## 4. What it does on errors
+
+| Case                                                                                   | Behaviour                                                                                             |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 403 "Forbidden" on a forecast or the station                                           | That plan is not in your key: not asked for 24 hours; the rest still answers.                         |
+| 403 "Forbidden" on the quotas (twice) **and** on a data request, no success in between | The key is refused: nothing more is sent with it until you save another key or press "Test Meteocat". |
+| 403 page that is not Meteocat's (proxy)                                                | Never a refusal: that request waits (one interval, 10 min for a list).                                |
+| 5xx, no answer, an answer over 1 MB, unreadable                                        | That data set of that place waits 60 s, doubled up to 1 hour; nothing else is paused.                 |
+| Observation older than 2 hours                                                         | Not shown as the weather now: Gladys uses its next provider.                                          |
+| `/data` unreadable                                                                     | Nothing is sent; read again every 10 s.                                                               |
+| `/data` not writable                                                                   | Nothing is sent before a first write succeeds; then 2 requests per 25 hours at most.                  |
+| Count of the month unreadable in `/data`                                               | 2 requests per plan until Meteocat tells the quota left.                                              |
+
+A value missing, marked invalid by the quality control of Meteocat (state "N") or not a number is left out,
+never sent as 0.
+
+## 5. The "Test Meteocat" button
+
+Reads the quotas of the key (a request counted in no plan): says whether Meteocat accepts it and how many
+requests are left this month in each plan. A success lifts a refusal. Once per 30 seconds at most.
+
+## 6. Privacy
+
+The key travels only in the `x-api-key` header to `api.meteo.cat`, never in an address nor a log. Meteocat
+receives the station and municipality codes, never the coordinates of the house. `/data/state.json` keeps the
+counts, the public lists and the last answers under salted hashes, no key and no coordinates.
