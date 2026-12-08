@@ -47,15 +47,24 @@ async function readCapped(response, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** A timeout AbortSignal.timeout() accepts: a whole number of ms, 1 to HTTP_TIMEOUT. */
+export function timeoutMs(ms) {
+  if (!Number.isFinite(ms)) return HTTP_TIMEOUT;
+  return Math.min(HTTP_TIMEOUT, Math.max(1, Math.floor(ms)));
+}
+
 /**
  * GET `url` with the key in the `x-api-key` header (the only way Meteocat
  * takes it). Resolves `{ status, text, date, retryAfter }` for any HTTP
  * status; rejects with a NetworkError when no complete answer arrived.
  * Neither the key nor the URL (it holds the municipality or the station)
- * appear in the error.
+ * appear in the error. Any other error (thrown before fetch is called)
+ * means nothing left.
  */
 export async function get(url, { apiKey, timeout = HTTP_TIMEOUT, limit = MAX_BODY_BYTES } = {}) {
-  const signal = AbortSignal.timeout(Math.max(1, timeout));
+  // AbortSignal.timeout() takes an integer only: the time left read from
+  // performance.now() is fractional (review r1, I1).
+  const signal = AbortSignal.timeout(timeoutMs(timeout));
   let response;
   try {
     response = await fetchImpl(url, {

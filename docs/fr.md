@@ -49,11 +49,21 @@ de réponse de cette intégration : Gladys utilise son fournisseur météo suiva
 
 ## 3. Quotas
 
-Meteocat compte les requêtes de chaque plan par mois civil (remises à zéro le 1er à 0 h UTC). L'intégration :
+Meteocat compte les requêtes de chaque plan par mois civil (remises à zéro le 1er, à 0 h UTC d'après la
+documentation). Non vérifié sans clé réelle : que `/quotes/v1/consum-actual` ne soit compté dans aucun plan,
+les noms des plans dans sa réponse (reconnus par leur début : « XEMA », « Predicció », « Referència »), l'heure
+exacte de la remise à zéro. L'intégration :
 
-- lit les quotas de la clé (`/quotes/v1/consum-actual`, comptée dans aucun plan) au démarrage, toutes les
-  6 heures et après un 403 ou un 429 ; la limite d'un plan est la plus basse entre votre budget et ce que
-  Meteocat dit qu'il reste (moins 3, son compte a quelques minutes de retard) ;
+- lit les quotas de la clé (`/quotes/v1/consum-actual`) au démarrage, toutes les 6 heures et après un 403 ou
+  un 429, 24 fois en 24 heures au plus (bouton de test compris) ; la limite d'un plan est la plus basse entre
+  votre budget et ce que Meteocat dit qu'il reste (moins 3, son compte a quelques minutes de retard) ; un plan
+  dont le nom n'est pas reconnu garde seulement votre budget, et le statut le dit (jamais pris pour un plan
+  absent de la clé) ;
+- suit le mois du `Date` des réponses réussies de Meteocat ; un `Date` décalé de plus d'un jour n'est suivi
+  qu'une fois confirmé par une deuxième réponse, au moins 10 minutes plus tard. Un mois atteint par un saut
+  (horloge ou `Date` très en avance, arrêt de plus d'un jour à cheval sur le 1er) commence avec 2 requêtes par
+  plan jusqu'à ce que Meteocat donne le quota du mois, jamais avec tout le budget ; une horloge reculée ne
+  baisse jamais un compte ;
 - répartit chaque plan sur le mois : à tout moment, au plus la part du mois écoulée plus 4 requêtes ;
 - compte chaque requête dans `/data` avant son départ ; une requête à la fois, espacées de 1,1 s ;
 - après un 429, met en pause ce plan seulement (`Retry-After`, sinon 15 minutes doublées, 6 heures au plus).
@@ -69,16 +79,20 @@ Une maison, réglages par défaut : environ 745 requêtes XEMA et 190 Predicció
 | Page 403 qui n'est pas celle de Meteocat (proxy)                                                  | Jamais un refus : cette requête attend (un intervalle, 10 min pour une liste).                    |
 | 5xx, pas de réponse, réponse de plus de 1 Mo, illisible                                           | Ce jeu de données de ce lieu attend 60 s, doublées jusqu'à 1 heure ; rien d'autre n'est en pause. |
 | Observation de plus de 2 heures                                                                   | Pas montrée comme la météo actuelle : Gladys utilise son fournisseur suivant.                     |
-| `/data` illisible                                                                                 | Rien n'est envoyé ; relu toutes les 10 s.                                                         |
+| `/data` illisible (erreur de lecture, lenteur)                                                    | Rien n'est envoyé ; relu toutes les 10 s.                                                         |
+| `/data/state.json` corrompu (pas du JSON, plus de 1 Mo), 3 lectures de suite                      | Repart : 2 requêtes par plan jusqu'aux quotas de Meteocat ; une clé refusée est réessayée.        |
 | `/data` non inscriptible                                                                          | Rien n'est envoyé avant une première écriture réussie ; ensuite 2 requêtes par 25 heures au plus. |
 | Compte du mois illisible dans `/data`                                                             | 2 requêtes par plan jusqu'à ce que Meteocat donne le quota restant.                               |
+
+Le statut indique ce qui retient les prévisions : pause après un 429, budget atteint, prévision en attente
+après une erreur, plan introuvable dans les quotas.
 
 Une valeur absente, marquée invalide par le contrôle qualité de Meteocat (état « N ») ou non numérique est
 laissée de côté, jamais envoyée comme 0.
 
 ## 5. Le bouton « Tester Meteocat »
 
-Lit les quotas de la clé (une requête comptée dans aucun plan) : indique si Meteocat l'accepte et combien de
+Lit les quotas de la clé (une requête supposée comptée dans aucun plan ; 24 lectures en 24 heures au plus) : indique si Meteocat l'accepte et combien de
 requêtes restent ce mois-ci dans chaque plan. Un succès lève un refus. Une fois par 30 secondes au plus.
 
 ## 6. Vie privée

@@ -245,19 +245,43 @@ test('a plan the key lacks (403 Forbidden): held 24 h, never a refusal, the rest
   assert.equal(count('quotas'), 2);
   const s = await status(ctx.gladys);
   assert.equal(s.connected, true);
-  assert.match(s.message.en, /Not in the plans of this key: Predicció/);
+  assert.match(s.message.en, /The plan Predicció \(forecasts\) is not in the plans of this key/);
   await ctx.clock.advance(23 * HOUR);
   await ask(ctx);
   assert.equal(count('daily'), 2);
 });
 
-test('a plan missing from the quotas is not asked', async () => {
+test('a plan missing from the quotas is no proof: asked under its own budget, said in the status (r1 I4)', async () => {
+  // A name not matched (e.g. "Pla Predicció"): the plan is not in the list.
   const ctx = await setup({
     handler: only('quotas', () => json(quotasBody({ prediccio: null }))),
   });
   const weather = await ask(ctx);
-  assert.equal(count('hourly') + count('daily'), 0);
-  assert.ok(!('days' in weather));
+  assert.equal(count('hourly'), 1);
+  assert.equal(count('daily'), 1);
+  assert.ok(weather.days.length > 0);
+  assert.equal(ctx.fs.state().holds.prediccio, undefined);
+  const s = await status(ctx.gladys);
+  assert.equal(s.connected, true);
+  assert.match(s.message.en, /name no plan known as Predicció \(forecasts\).*unverified/);
+  // Its own budget still holds.
+  ctx.app.state.counts.prediccio.n = 200;
+  await ctx.clock.advance(13 * HOUR);
+  await ask(ctx);
+  assert.equal(count('daily'), 1);
+  assert.match((await status(ctx.gladys)).message.en, /Monthly budget of Predicció/);
+  // A 403 "Forbidden" on its data still holds it (the data decides).
+  ctx.app.state.counts.prediccio.n = 0;
+  ctx.state.handler = (call) =>
+    routeOf(call.url) === 'quotas'
+      ? json(quotasBody({ prediccio: null }))
+      : routeOf(call.url) === 'hourly'
+        ? apiError(403)
+        : meteocat(call);
+  await ctx.clock.advance(13 * HOUR);
+  await ask(ctx);
+  assert.equal(count('hourly'), 2);
+  assert.match((await status(ctx.gladys)).message.en, /is not in the plans of this key/);
 });
 
 test('the key refused: quotas twice and data; nothing more; a new key is tried', async () => {
@@ -607,4 +631,217 @@ test('the key, the client name and the coordinates never reach a log, the status
   assert.ok(!all.includes(KEY));
   assert.ok(!all.includes('Client de prova'));
   assert.ok(!all.includes('41.3851'));
+});
+
+// --- review r1 ----------------------------------------------------------------
+
+test('r1 I1: a request with less than 5 s left leaves (whole timeout); only a sent one is counted', async (t) => {
+  const timeouts = [];
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    timeouts.push(ms);
+    return real(ms);
+  });
+  // The quotas and the municipalities answer in 4.9 s: the stations list
+  // leaves with about 3.2 s left of the 13 s (a fractional time on this clock).
+  const clock = testClock();
+  const slow = new Set(['quotas', 'municipalities']);
+  const ctx = await setup({
+    clock,
+    handler: (call) =>
+      slow.has(routeOf(call.url))
+        ? new Promise((resolve) => clock.timers.setTimeout(() => resolve(meteocat(call)), 4_900))
+        : meteocat(call),
+  });
+  await ask(ctx).catch(() => {});
+  assert.equal(count('stations'), 1);
+  assert.equal(count('symbols'), 1);
+  assert.ok(timeouts.some((ms) => ms < 5_000));
+  for (const ms of timeouts) assert.ok(Number.isInteger(ms), `timeout ${ms}`);
+  assert.equal(ctx.app.state.counts.xema.n, 1);
+});
+
+test('r1 I1: a request that cannot be prepared is not counted', async (t) => {
+  const ctx = await setup();
+  t.mock.method(AbortSignal, 'timeout', () => {
+    throw new RangeError('out of range');
+  });
+  await assert.rejects(ask(ctx), /could not be prepared/);
+  assert.equal(fake.calls.length, 0);
+  for (const plan of ['xema', 'prediccio', 'referencia']) {
+    assert.equal(ctx.app.state.counts[plan].n, 0, plan);
+    assert.equal(ctx.fs.state().counts[plan].n, 0, plan);
+  }
+});
+
+test('r1 I2: one Date a month ahead never resets the count', async () => {
+  const clock = testClock({ start: Date.parse('2026-12-28T10:00:00Z') });
+  let odd = 1;
+  const ctx = await setup({
+    clock,
+    config: { ...CONFIG, xema_budget: 20, hourly: false },
+    handler: (call) => {
+      const answer = meteocat(call);
+      if (routeOf(call.url) === 'quotas' && odd-- > 0) {
+        answer.headers.date = new Date(Date.parse('2027-01-29T10:00:00Z')).toUTCString();
+      }
+      return answer;
+    },
+  });
+  ctx.app.state.counts.xema.n = 19;
+  for (let i = 0; i < 5; i += 1) {
+    await ask(ctx).catch(() => {});
+    await clock.advance(HOUR + MIN);
+  }
+  // One request of XEMA left this month: the stations list took it.
+  assert.equal(count('stations') + count('observed'), 1);
+  assert.equal(ctx.fs.state().counts.xema.month, '2026-12');
+  assert.equal(ctx.fs.state().counts.xema.n, 20);
+});
+
+test('r1 I2: the Date of an error page (a proxy) is never followed', async () => {
+  const clock = testClock({ start: Date.parse('2026-12-28T10:00:00Z') });
+  const ctx = await setup({
+    clock,
+    handler: only('observed', (call) =>
+      json(
+        { message: 'x' },
+        { status: 503, headers: { date: new Date(call.nowMs + 32 * 86_400_000).toUTCString() } },
+      ),
+    ),
+  });
+  for (const wait of [0, 61_000, 2 * MIN + 1000, 4 * MIN + 1000, 8 * MIN + 1000, 16 * MIN + 1000]) {
+    await clock.advance(wait);
+    await ask(ctx).catch(() => {});
+  }
+  assert.ok(count('observed') >= 5);
+  assert.ok(Math.abs(ctx.app.serverNow() - clock.now()) < HOUR);
+  assert.equal(ctx.app.state.counts.xema.month, '2026-12');
+});
+
+test('r1 I2: Dates far off that agree are followed, the new month is a reserve, never zero', async () => {
+  const clock = testClock({ start: Date.parse('2026-12-28T10:00:00Z') });
+  const ahead = 32 * 86_400_000;
+  const ctx = await setup({
+    clock,
+    config: { ...CONFIG, xema_budget: 20 },
+    handler: (call) => {
+      // Meteocat's quotas unreadable: only the Dates of the data decide.
+      const answer = routeOf(call.url) === 'quotas' ? apiError(500, 'x') : meteocat(call);
+      answer.headers.date = new Date(call.nowMs + ahead).toUTCString();
+      return answer;
+    },
+  });
+  ctx.app.state.counts.xema.n = 19;
+  await ask(ctx).catch(() => {});
+  // Within 10 minutes: not followed yet.
+  assert.equal(ctx.app.state.counts.xema.month, '2026-12');
+  const before = count('stations') + count('observed');
+  for (let i = 0; i < 8; i += 1) {
+    await clock.advance(7 * HOUR);
+    await ask(ctx).catch(() => {});
+  }
+  assert.equal(ctx.app.state.counts.xema.month, '2027-01');
+  assert.equal(ctx.app.state.counts.xema.suspect, true);
+  // The reserve of 2, never the budget of 20.
+  assert.equal(count('stations') + count('observed') - before, 2);
+  assert.match((await status(ctx.gladys)).message.en, /could not be read/);
+});
+
+test('r1 I2: a /data counted in a future month never blocks past the next 1st', async () => {
+  const clock = testClock({ start: Date.parse('2026-12-31T20:00:00Z') });
+  const initial = {
+    salt: 'cd'.repeat(16),
+    counts: { xema: { month: '2099-01', n: 20, lastMs: Date.parse('2099-01-02T00:00:00Z') } },
+  };
+  const ctx = await setup({ clock, initial, config: { ...CONFIG, xema_budget: 20 } });
+  await assert.rejects(ask(ctx), /Monthly budget of XEMA/);
+  assert.equal(count('observed'), 0);
+  await clock.advance(5 * HOUR); // 1 January, 01:00 UTC
+  await ask(ctx);
+  assert.equal(count('observed'), 1);
+  assert.equal(ctx.fs.state().counts.xema.month, '2027-01');
+});
+
+test('r1 M1: a 429 or a 5xx on the forecasts shows in the status', async () => {
+  const ctx = await setup({ handler: only('hourly', () => apiError(429, 'Too Many Requests')) });
+  await ask(ctx);
+  const s = await status(ctx.gladys);
+  assert.equal(s.connected, true);
+  assert.match(s.message.en, /quota of Predicció \(forecasts\) is used up \(HTTP 429\)/);
+  assert.match(s.message.fr, /Predicció \(prévisions\)/);
+  const other = await setup({ handler: only('daily', () => apiError(500, 'x')) });
+  await ask(other);
+  const s2 = await status(other.gladys);
+  assert.equal(s2.connected, true);
+  assert.match(s2.message.en, /did not answer properly \(HTTP 500\): asked again in 1 min/);
+});
+
+test('r1 M2: the quota reads are capped per 24 hours, across a restart', async () => {
+  const fs = memoryFs();
+  const ctx = await setup({ fs });
+  for (let i = 0; i < 24; i += 1) {
+    const ack = await drive(ctx.clock, ctx.gladys.fake.action(ACTIONS.TEST));
+    assert.match(JSON.stringify(ack), /accepted/);
+    await ctx.clock.advance(31_000);
+  }
+  assert.equal(count('quotas'), 24);
+  const capped = await drive(ctx.clock, ctx.gladys.fake.action(ACTIONS.TEST));
+  assert.match(JSON.stringify(capped), /24 times in 24 hours/);
+  // Automatic reads wait too; the weather still answers.
+  ctx.app.lastQuota = -Infinity;
+  await ask(ctx);
+  assert.equal(count('quotas'), 24);
+  await drive(ctx.clock, ctx.app.stop(), { total: 5_000 });
+  const restarted = await setup({ fs, clock: ctx.clock });
+  await ctx.clock.advance(31_000);
+  const again = await drive(ctx.clock, restarted.gladys.fake.action(ACTIONS.TEST));
+  assert.match(JSON.stringify(again), /24 times in 24 hours/);
+  await ctx.clock.advance(24 * HOUR);
+  const later = await drive(ctx.clock, restarted.gladys.fake.action(ACTIONS.TEST));
+  assert.match(JSON.stringify(later), /accepted/);
+});
+
+test('r1 M4: two points asked at once read the quotas, the lists and the data once', async () => {
+  const ctx = await setup();
+  const near = { ...REQUEST, latitude: REQUEST.latitude + 0.002 };
+  const [a, b] = await drive(
+    ctx.clock,
+    Promise.all([ctx.gladys.fake.weatherGet(REQUEST), ctx.gladys.fake.weatherGet(near)]),
+  );
+  assert.equal(a.success, true);
+  assert.equal(b.success, true);
+  for (const name of [
+    'quotas',
+    'municipalities',
+    'stations',
+    'symbols',
+    'observed',
+    'hourly',
+    'daily',
+  ]) {
+    assert.equal(count(name), 1, name);
+  }
+});
+
+test('r1 M5: a corrupt /data is never a stop for good: a reserve, then a good file', async () => {
+  const fs = memoryFs();
+  fs.files.set('/data/state.json', '{"counts": {"xema": {"month": "2026-11", "n": 7');
+  const ctx = await setup({ fs, handler: only('quotas', () => apiError(500, 'x')) });
+  await assert.rejects(ask(ctx), /unreadable/);
+  assert.equal(fake.calls.length, 0);
+  await ctx.clock.advance(30_000);
+  await ask(ctx); // stations + observed: the reserve of 2
+  assert.equal(count('observed'), 1);
+  assert.equal(fs.state().counts.xema.suspect, true);
+  await ctx.clock.advance(2 * HOUR + MIN);
+  await assert.rejects(ask(ctx), /could not be read/);
+  assert.equal(count('observed'), 1);
+  // A /data that only fails to read (I/O) never starts again on its own.
+  const io = memoryFs();
+  io.broken = true;
+  const other = await setup({ fs: io });
+  await other.clock.advance(60_000);
+  await assert.rejects(ask(other), /unreadable/);
+  assert.equal(fake.calls.length, 0);
 });

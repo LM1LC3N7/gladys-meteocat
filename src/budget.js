@@ -4,20 +4,24 @@
 // (pure).
 //
 // The month is read from the server time (the Date header of the last answer,
-// moved on by the monotonic clock), the wall clock only before any answer. A
-// month earlier than the counted one (a clock set back) never resets the
-// count. A count that cannot be read from /data is never taken as zero: only
-// a reserve of 2 calls is left until Meteocat tells the calls of the month
-// (consum-actual) or the month changes.
+// moved on by the monotonic clock), the wall clock only before any answer.
+// `lastMs` is the latest server time this count has seen. The count moves to
+// the next month cleanly (zero) only when that time runs on smoothly: the
+// next month, less than a day after `lastMs`. Any other move (a month jumped
+// over, a Date or a wall clock far ahead, a long stop across the 1st) gives
+// the new month a count that cannot be known: a reserve of 2 calls until
+// Meteocat tells the calls of the month (consum-actual), never zero
+// (review r1, I2). A month earlier than the counted one by more than a day
+// (a clock or a /data from the future) moves the month back but keeps the
+// count (never lowered); a small step back (a clock corrected near the 1st)
+// changes nothing. A count that cannot be read from /data is never taken as
+// zero either: the same reserve.
 //
-// `n` counts the calls of this integration (the user budget). The quota read
-// from Meteocat lowers the limit, never raises it: the calls made since that
-// read are taken from what it said was left, minus a margin (its count lags
-// a few minutes). A count told by Meteocat never lowers ours; after an
-// unreadable count it replaces it (the whole key, an upper bound).
 // -----------------------------------------------------------------------------
 
 import { PACE_BURST, QUOTA_MARGIN, RESERVE } from './constants.js';
+
+const DAY = 86_400_000;
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -37,22 +41,48 @@ export class MonthlyCount {
     this.suspect = false; // the count of this month could not be read
     this.sinceSuspect = 0;
     this.remote = null; // { left, max, nAtRead } told by Meteocat this month
+    this.lastMs = null; // the latest server time seen, in `month`
   }
 
-  /** Move to the month of `serverMs` (a later month only). */
+  /** Follow the month of `serverMs` (see the top of this file). */
   roll(serverMs) {
     const month = monthOf(serverMs);
     // The first month seen: an unreadable count stays a reserve for it.
     if (this.month === null) {
       this.month = month;
+      this.lastMs = serverMs;
       return;
     }
     if (month > this.month) {
+      const smooth =
+        this.lastMs !== null &&
+        serverMs >= this.lastMs &&
+        serverMs - this.lastMs <= DAY &&
+        month === monthOf(nextMonthStart(this.lastMs));
       this.month = month;
       this.n = 0;
-      this.suspect = false;
-      this.sinceSuspect = 0;
       this.remote = null;
+      if (smooth) {
+        this.suspect = false;
+        this.sinceSuspect = 0;
+      } else if (!this.suspect) {
+        // A reserve already running goes on (never a new one by jumping).
+        this.suspect = true;
+        this.sinceSuspect = 0;
+      }
+      this.lastMs = serverMs;
+      return;
+    }
+    if (month < this.month) {
+      // Far back: the counted month was in the future. The count stays.
+      if (this.lastMs === null || this.lastMs - serverMs > DAY) {
+        this.month = month;
+        this.lastMs = serverMs;
+      }
+      return;
+    }
+    if (this.lastMs === null || serverMs > this.lastMs || this.lastMs - serverMs > DAY) {
+      this.lastMs = serverMs;
     }
   }
 
@@ -127,7 +157,15 @@ export class MonthlyCount {
     }
     this.suspect = false;
     this.sinceSuspect = 0;
-    this.remote = Number.isSafeInteger(left) ? { left, max, nAtRead: this.n } : null;
+    // An answer without the calls left keeps the limit read before: the
+    // quota only goes down within a month (review r1, M3).
+    if (Number.isSafeInteger(left)) {
+      this.remote = {
+        left,
+        max: Number.isSafeInteger(max) ? max : this.remote?.max,
+        nAtRead: this.n,
+      };
+    }
   }
 
   toJSON() {
@@ -137,6 +175,7 @@ export class MonthlyCount {
       suspect: this.suspect,
       sinceSuspect: this.sinceSuspect,
       remote: this.remote,
+      lastMs: this.lastMs,
     };
   }
 
@@ -160,6 +199,14 @@ export class MonthlyCount {
     }
     count.month = raw.month;
     count.n = raw.n;
+    // The latest time seen, only inside the month counted.
+    if (
+      Number.isFinite(raw.lastMs) &&
+      Math.abs(raw.lastMs) < 8.64e15 &&
+      monthOf(raw.lastMs) === raw.month
+    ) {
+      count.lastMs = raw.lastMs;
+    }
     if (raw.suspect === true) {
       count.suspect = true;
       count.sinceSuspect = Number.isSafeInteger(raw.sinceSuspect)

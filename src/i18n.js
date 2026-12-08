@@ -48,9 +48,21 @@ export const T = {
     en: 'Ready: waiting for the first weather request of Gladys.',
     fr: 'Prêt : en attente de la première demande météo de Gladys.',
   },
-  ok: ({ asOf, held }) => ({
-    en: `Meteocat answers. ${SOURCE.en}, observation of ${asOf} UTC.${held.length ? ` Not in the plans of this key: ${held.map((p) => plan(p, 'en')).join(', ')} (asked again in 24 h).` : ''}`,
-    fr: `Meteocat répond. ${SOURCE.fr}, observation de ${asOf} UTC.${held.length ? ` Hors des plans de cette clé : ${held.map((p) => plan(p, 'fr')).join(', ')} (redemandé dans 24 h).` : ''}`,
+  ok: ({ asOf, notes = [] }) => ({
+    en: `Meteocat answers. ${SOURCE.en}, observation of ${asOf} UTC.${notes.map((n) => ` ${n.en}`).join('')}`,
+    fr: `Meteocat répond. ${SOURCE.fr}, observation de ${asOf} UTC.${notes.map((n) => ` ${n.fr}`).join('')}`,
+  }),
+  unlisted: (plans) => ({
+    en: `The quotas of Meteocat name no plan known as ${plans.map((p) => plan(p, 'en')).join(', ')}: only the budget of the integration applies there (plan names unverified without a real key).`,
+    fr: `Les quotas de Meteocat ne nomment aucun plan reconnu comme ${plans.map((p) => plan(p, 'fr')).join(', ')} : seul le budget de l'intégration s'y applique (noms de plans non vérifiés sans clé réelle).`,
+  }),
+  notSent: {
+    en: 'The request could not be prepared: nothing sent, nothing counted.',
+    fr: "La requête n'a pas pu être préparée : rien envoyé, rien compté.",
+  },
+  quotaCap: (ms) => ({
+    en: `The quotas were read 24 times in 24 hours: next read in ${duration(ms)}.`,
+    fr: `Les quotas ont été lus 24 fois en 24 heures : prochaine lecture dans ${duration(ms)}.`,
   }),
   refused: {
     en: 'Meteocat refused this API key (HTTP 403 "Forbidden" on the quotas and on the data): nothing more is sent with it. Check the key in the e-mail of Meteocat, then save it again or press "Test Meteocat".',

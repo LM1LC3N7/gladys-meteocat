@@ -118,7 +118,7 @@ test('the configuration matches the code; the secret has no default', () => {
 
 test('no device, so no supported_options; every select option is well formed', () => {
   assert.doesNotMatch(JSON.stringify(manifest), /supported_options/);
-  for (const file of ['index.js', 'src/app.js']) {
+  for (const file of ['index.js', 'src/app.js', 'src/wire.js']) {
     assert.doesNotMatch(read(file), /publishDiscoveredDevices|publishState/, file);
   }
   for (const field of manifest.config_schema.filter((f) => Array.isArray(f.options))) {
@@ -140,9 +140,9 @@ test('the actions of the manifest are the handlers of the code', () => {
     manifest.actions.map((a) => a.key),
     Object.values(ACTIONS),
   );
-  assert.ok(index.includes('onAction(ACTIONS.TEST'));
-  assert.ok(index.includes('onWeatherGet('));
-  assert.ok(index.includes("on('connected'"));
+  // The handlers themselves are run in test/wire.test.js; index.js launches them.
+  assert.ok(read('src/wire.js').includes('onAction(ACTIONS.TEST'));
+  assert.ok(index.includes('launch(gladys, new MeteocatApp('));
 });
 
 test('the licenses ship in the image; no name in LICENSE', () => {

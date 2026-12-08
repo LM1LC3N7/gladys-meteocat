@@ -13,6 +13,8 @@ import { MonthlyCount, monthOf, nextMonthStart } from '../src/budget.js';
 import { normalizeConfig } from '../src/config.js';
 import { conditionOfName, decodeEntities, toCondition } from '../src/conditions.js';
 import { nearest } from '../src/geo.js';
+import { HTTP_TIMEOUT } from '../src/constants.js';
+import { get, setFetch, timeoutMs } from '../src/http.js';
 import {
   apiMessage,
   deniedKind,
@@ -84,7 +86,7 @@ test('config: defaults, codes, bounds; invalid fields named', () => {
   }
 });
 
-test('monthly count: the month of the server, never back; reset on the 1st', () => {
+test('monthly count: never lowered by a clock set back; reset on the 1st', () => {
   assert.equal(monthOf(Date.parse('2026-12-31T23:59:59Z')), '2026-12');
   assert.equal(
     nextMonthStart(Date.parse('2026-12-31T23:59:59Z')),
@@ -95,16 +97,81 @@ test('monthly count: the month of the server, never back; reset on the 1st', () 
   for (let i = 0; i < 20; i += 1) c.add(nov);
   assert.equal(c.allows(nov, 20), false);
   assert.equal(c.allows(nov, 21), true);
-  // A clock set back: the count stays.
-  assert.equal(c.allows(Date.parse('2026-10-15T00:00:00Z'), 20), false);
+  // A small step back (a clock corrected near the 1st): nothing changes.
+  assert.equal(c.allows(Date.parse('2026-11-30T22:00:00Z'), 20), false);
   assert.equal(c.month, '2026-11');
-  // The 1st of the next month, 00:00 UTC.
+  // The 1st of the next month, 00:00 UTC, time running on: a clean zero.
   assert.equal(c.allows(Date.parse('2026-12-01T00:00:00Z'), 20), true);
   assert.equal(c.n, 0);
+  assert.equal(c.suspect, false);
+  // A clock set back far: the month follows, the count stays (never lowered).
+  for (let i = 0; i < 20; i += 1) c.add(Date.parse('2026-12-01T00:00:00Z'));
+  assert.equal(c.allows(Date.parse('2026-10-15T00:00:00Z'), 20), false);
+  assert.equal(c.month, '2026-10');
+  assert.equal(c.n, 20);
   c.add(Date.parse('2026-12-01T00:00:00Z'));
   c.remove();
   c.remove();
   assert.equal(c.n, 0);
+});
+
+test('monthly count: a month jumped to is a reserve, never zero (r1 I2)', () => {
+  const dec28 = Date.parse('2026-12-28T10:00:00Z');
+  const c = new MonthlyCount();
+  for (let i = 0; i < 19; i += 1) c.add(dec28);
+  // A time one month ahead (a Date, a wall clock): unknown count, reserve of 2.
+  const jan29 = Date.parse('2027-01-29T10:00:00Z');
+  assert.equal(c.left(jan29, 20), 2);
+  assert.equal(c.suspect, true);
+  c.add(jan29);
+  c.add(jan29);
+  assert.equal(c.allows(jan29, 20), false);
+  // Jumping again never gives a new reserve.
+  assert.equal(c.left(Date.parse('2027-03-02T10:00:00Z'), 20), 0);
+  // Meteocat tells the calls of the month: the count follows it.
+  c.told(Date.parse('2027-03-02T10:00:00Z'), { max: 750, left: 740, done: 10 });
+  assert.equal(c.suspect, false);
+  assert.equal(c.left(Date.parse('2027-03-02T10:00:00Z'), 20), 10);
+  // A stop of more than a day across the 1st: a reserve too.
+  const d = new MonthlyCount();
+  d.add(Date.parse('2026-12-30T10:00:00Z'));
+  assert.equal(d.left(Date.parse('2027-01-02T10:00:00Z'), 20), 2);
+  // The latest time seen survives /data; one outside its month is dropped.
+  const saved = MonthlyCount.from(JSON.parse(JSON.stringify(c.toJSON())));
+  assert.equal(saved.lastMs, c.lastMs);
+  assert.equal(MonthlyCount.from({ month: '2026-11', n: 1, lastMs: dec28 }).lastMs, null);
+  assert.equal(MonthlyCount.from({ month: '2026-11', n: 1, lastMs: 9e15 }).lastMs, null);
+  // A /data from the future (month 2099-01): the month comes back to now, the
+  // count stays, the next month frees it (never blocked until 2099).
+  const future = MonthlyCount.from({
+    month: '2099-01',
+    n: 20,
+    lastMs: Date.parse('2099-01-05T00:00:00Z'),
+  });
+  assert.equal(future.allows(dec28, 20), false);
+  assert.equal(future.month, '2026-12');
+  const nearEnd = Date.parse('2026-12-31T23:00:00Z');
+  assert.equal(future.allows(nearEnd, 20), false);
+  assert.equal(future.allows(Date.parse('2027-01-01T00:10:00Z'), 20), true);
+  assert.equal(future.suspect, false);
+  // Without a time seen, a month in the future comes back too.
+  const old = MonthlyCount.from({ month: '2099-01', n: 20 });
+  old.left(dec28, 20);
+  assert.equal(old.month, '2026-12');
+});
+
+test('monthly count: an answer without the calls left keeps the limit (r1 M3)', () => {
+  const at = Date.parse('2026-11-10T00:00:00Z');
+  const c = new MonthlyCount();
+  c.told(at, { max: 750, left: 5, done: 745 });
+  assert.equal(c.left(at, 800), 2);
+  c.told(at, { max: 750, done: 745 });
+  c.told(at, {});
+  assert.equal(c.left(at, 800), 2);
+  assert.equal(c.remote.max, 750);
+  c.told(at, { left: 4 });
+  assert.equal(c.remote.max, 750);
+  assert.equal(c.left(at, 800), 1);
 });
 
 test('monthly count: the quota told lowers the limit; an unreadable count is a reserve', () => {
@@ -520,4 +587,42 @@ test('store: a hanging write keeps one write waiting, the newest state, never a 
   await Promise.all(later);
   assert.deepEqual(written, ['{"n":0}', '{"n":1000}']);
   await store.flush();
+});
+
+test('the timeout of a request is a whole number of ms (r1 I1)', async () => {
+  assert.equal(timeoutMs(4099.92), 4099);
+  assert.equal(timeoutMs(0.4), 1);
+  assert.equal(timeoutMs(NaN), HTTP_TIMEOUT);
+  assert.equal(timeoutMs(60_000), HTTP_TIMEOUT);
+  const signals = [];
+  const previous = setFetch(async (url, init) => {
+    signals.push(init.signal);
+    return new Response('{}', { status: 200 });
+  });
+  try {
+    const res = await get('https://api.meteo.cat/quotes/v1/consum-actual', {
+      apiKey: 'k',
+      timeout: 4099.92,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(signals.length, 1);
+  } finally {
+    setFetch(previous);
+  }
+});
+
+test('a /data that is not JSON is corrupt; an I/O error is not (r1 M5)', async () => {
+  const files = { '/d/state.json': '{"a":' };
+  const fs = {
+    stat: async (p) => ({ size: files[p].length, isDirectory: () => false }),
+    readFile: async (p) => files[p],
+  };
+  await assert.rejects(new Store({ dir: '/d', fs }).read(), (e) => e.corrupt === true);
+  files['/d/state.json'] = '[1]';
+  await assert.rejects(new Store({ dir: '/d', fs }).read(), (e) => e.corrupt === true);
+  const io = {
+    ...fs,
+    readFile: async () => Promise.reject(Object.assign(new Error('x'), { code: 'EIO' })),
+  };
+  await assert.rejects(new Store({ dir: '/d', fs: io }).read(), (e) => e.corrupt === false);
 });

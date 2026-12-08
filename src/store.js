@@ -2,7 +2,7 @@
 // /data/state.json: the calls of the last 24 hours, the pause, the refused
 // key (two salted marks), the last answers (no coordinates, no secret).
 // A missing file is `null` (a new /data); an unreadable one is an error (the
-// caller retries). The size is checked before the file is read. Writes are
+// caller retries; `corrupt` when the content itself is bad). The size is checked before the file is read. Writes are
 // atomic (temporary file + rename), one at a time: at most one write runs and
 // one waits, a newer state replacing the waiting one (bounded while /data
 // hangs).
@@ -14,9 +14,11 @@ import { join } from 'node:path';
 const MAX_FILE = 1_000_000;
 
 export class UnreadableStateError extends Error {
-  constructor(reason) {
+  /** `corrupt`: the file was read, but its content is not a state (it will not mend itself). */
+  constructor(reason, { corrupt = false } = {}) {
     super(reason);
     this.name = 'UnreadableStateError';
+    this.corrupt = corrupt;
   }
 }
 
@@ -34,7 +36,7 @@ export class Store {
     try {
       const info = await this.fs.stat(this.file);
       if (info.isDirectory()) throw new UnreadableStateError('EISDIR');
-      if (info.size > MAX_FILE) throw new UnreadableStateError('too large');
+      if (info.size > MAX_FILE) throw new UnreadableStateError('too large', { corrupt: true });
       text = await this.fs.readFile(this.file, 'utf8');
     } catch (err) {
       if (err instanceof UnreadableStateError) throw err;
@@ -42,7 +44,7 @@ export class Store {
       throw new UnreadableStateError(err?.code ?? 'read error');
     }
     // The file may have grown between stat and read.
-    if (text.length > MAX_FILE) throw new UnreadableStateError('too large');
+    if (text.length > MAX_FILE) throw new UnreadableStateError('too large', { corrupt: true });
     try {
       const value = JSON.parse(text);
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -50,7 +52,7 @@ export class Store {
       }
       return value;
     } catch {
-      throw new UnreadableStateError('not JSON');
+      throw new UnreadableStateError('not JSON', { corrupt: true });
     }
   }
 

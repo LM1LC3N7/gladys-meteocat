@@ -22,6 +22,9 @@ import {
   CONFIG_RETRY_MAX,
   CONFIG_RETRY_MIN,
   DAILY_MIN,
+  DATE_AGREE,
+  DATE_CONFIRM,
+  DATE_TOLERANCE,
   HOURLY_MIN,
   HTTP_TIMEOUT,
   MAX_BODY_BYTES,
@@ -44,10 +47,13 @@ import {
   PLAN_OF,
   QUOTA_EVERY,
   QUOTA_GAP,
+  QUOTA_READS_MAX,
+  QUOTA_READS_WINDOW,
   REFERENCE_BUDGET,
   RESERVE,
   SAVE_WAIT,
   STALE,
+  STATE_CORRUPT_TRIES,
   STATE_READ_TIMEOUT,
   STATE_RETRY,
   STATE_WAIT,
@@ -145,6 +151,11 @@ export class MeteocatApp {
     this.holds = {}; // plan -> monotonic end of "not in the plan"
     this.pauses = {}; // plan -> { reason, untilMono, untilWall, step }
     this.server = null; // { ms, mono }: the server time of the last answer
+    this.dateCandidate = null; // { ms, mono }: a Date far off, waiting for a second one
+    this.corruptReads = 0; // reads of /data in a row that found a bad content
+    this.reads = new Map(); // the reads in flight, shared (quotas, a list, a data set)
+    this.quotaReads = []; // monotonic times of the quota reads (24 hours)
+    this.unlisted = []; // plans the last quota answer did not name
     this.lastQuota = -Infinity; // monotonic time of the last quota read
     this.quotaDue = false; // a 403 or 429 asks for a quota read
     this.forbidden = { quotas: false, data: false }; // since the last 200
@@ -262,12 +273,34 @@ export class MeteocatApp {
     return this.server ? this.server.ms + (this.monotonic() - this.server.mono) : this.now();
   }
 
-  noteServerDate(date) {
+  /**
+   * The Date of an answer. Only a 2xx of Meteocat counts (an error page may
+   * come from a proxy); a Date within a day of the time expected is taken; a
+   * Date further off only once a second 2xx, 10 minutes later at least,
+   * agrees with it (one odd Date never moves the month: review r1, I2).
+   */
+  noteServerDate(date, status) {
+    if (!(status >= 200 && status < 300)) return;
     const ms = Date.parse(date ?? '');
-    // 2001-2100 only: an absurd Date never moves the month.
-    if (Number.isFinite(ms) && ms > 978_307_200_000 && ms < 4_102_444_800_000) {
-      this.server = { ms, mono: this.monotonic() };
+    // 2001-2100 only: an absurd Date is never followed.
+    if (!(Number.isFinite(ms) && ms > 978_307_200_000 && ms < 4_102_444_800_000)) return;
+    const mono = this.monotonic();
+    if (Math.abs(ms - this.serverNow()) <= DATE_TOLERANCE) {
+      this.server = { ms, mono };
+      this.dateCandidate = null;
+      return;
     }
+    const c = this.dateCandidate;
+    const agrees = c && Math.abs(ms - (c.ms + (mono - c.mono))) <= DATE_AGREE;
+    if (agrees && mono - c.mono >= DATE_CONFIRM) {
+      this.logger.warn(
+        'The time of Meteocat is more than a day off the clock: followed (two answers agree)',
+      );
+      this.server = { ms, mono };
+      this.dateCandidate = null;
+      return;
+    }
+    if (!agrees) this.dateCandidate = { ms, mono };
   }
 
   // --- /data -------------------------------------------------------------------
@@ -292,9 +325,26 @@ export class MeteocatApp {
       this.timers.clearTimeout(timer);
       if (this.closed || this.state) return;
       if (outcome !== 'timeout' && !outcome.err) {
+        this.corruptReads = 0;
         this.applyState(outcome.raw);
         this.stateBroken = false;
         for (const resolve of this.stateWaiters.splice(0)) resolve();
+        return;
+      }
+      // A content that is not a state does not mend itself: after a few reads,
+      // start again from unknown counts (a reserve, never zero) and write a
+      // good file over it.
+      this.corruptReads = outcome !== 'timeout' && outcome.err?.corrupt ? this.corruptReads + 1 : 0;
+      if (this.corruptReads >= STATE_CORRUPT_TRIES) {
+        this.logger.warn(
+          `/data/state.json is corrupt (${outcome.err.message}): started again, 2 requests per plan until Meteocat tells the quotas`,
+        );
+        this.corruptReads = 0;
+        this.applyState({});
+        this.stateBroken = false;
+        for (const resolve of this.stateWaiters.splice(0)) resolve();
+        this.lastStatus = null;
+        this.publishStatus();
         return;
       }
       this.logger.warn(
@@ -376,6 +426,15 @@ export class MeteocatApp {
     }
     const q = wall - raw.lastQuotaWall;
     if (Number.isFinite(q) && q >= 0) this.lastQuota = mono - q;
+    // The quota reads of the last 24 hours (a restart never adds some).
+    if (Array.isArray(raw.quotaReadsWall)) {
+      for (const at of raw.quotaReadsWall.slice(-QUOTA_READS_MAX)) {
+        const age = wall - at;
+        if (Number.isFinite(age) && age >= 0 && age < QUOTA_READS_WINDOW) {
+          this.quotaReads.push(mono - age);
+        }
+      }
+    }
     // The reference lists: dated by the wall clock, never from the future.
     for (const name of METAS) {
       const slot = raw.meta?.[name];
@@ -429,6 +488,7 @@ export class MeteocatApp {
       holds,
       pauses,
       lastQuotaWall: Number.isFinite(this.lastQuota) ? toWall(this.lastQuota) : null,
+      quotaReadsWall: this.quotaReads.map(toWall),
       meta: Object.fromEntries(Object.entries(this.meta).map(([k, s]) => [k, slot(s)])),
       cache: [...this.cache.entries()].map(([key, entry]) => ({
         key,
@@ -497,9 +557,28 @@ export class MeteocatApp {
       this.setStatus(true, T.ready);
       return;
     }
+    this.setStatus(true, T.ok({ asOf: this.lastAsOf, notes: this.statusNotes(cfg) }));
+  }
+
+  /**
+   * What stops the forecasts and the lists now (review r1, M1): a plan held,
+   * paused, out of budget or on its reserve; a forecast waiting after an
+   * error; a plan the quotas do not name (I4).
+   */
+  statusNotes(cfg) {
+    const notes = [];
+    for (const plan of ['prediccio', 'referencia']) {
+      const gate = this.planGate(plan, cfg);
+      if (gate) notes.push(gate);
+    }
     const mono = this.monotonic();
-    const held = ['prediccio', 'referencia'].filter((p) => this.holds[p] > mono);
-    this.setStatus(true, T.ok({ asOf: this.lastAsOf, held }));
+    for (const [key, held] of this.held) {
+      if (held.until > mono && /:(hourly|daily)$/.test(key)) {
+        if (!notes.some((n) => n.en === held.text.en)) notes.push(held.text);
+      }
+    }
+    if (this.unlisted.length > 0) notes.push(T.unlisted(this.unlisted));
+    return notes;
   }
 
   // --- gates ---------------------------------------------------------------------
@@ -701,6 +780,8 @@ export class MeteocatApp {
       } else {
         this.lastQuota = this.monotonic();
         this.quotaDue = false;
+        this.quotaReads.push(this.lastQuota);
+        this.persist();
       }
       // The spacing counts from the instant the request leaves.
       this.lastSent = this.monotonic();
@@ -711,11 +792,20 @@ export class MeteocatApp {
           timeout: Math.min(HTTP_TIMEOUT, Math.max(1, deadline - this.monotonic())),
         });
       } catch (err) {
-        const reason = err instanceof NetworkError ? err.message : 'no answer';
+        if (!(err instanceof NetworkError)) {
+          // Thrown before fetch: nothing left, the call is taken back (I1).
+          this.logger.warn(`Request not sent: ${err?.message ?? err}`);
+          if (count) {
+            count.remove();
+            this.persist();
+          }
+          throw new TextError(T.notSent, { scope: 'item' });
+        }
+        const reason = err.message;
         throw new TextError(T.failed(reason, PAUSE_MIN), { scope: 'item', failed: true, reason });
       }
     });
-    this.noteServerDate(res.date);
+    this.noteServerDate(res.date, res.status);
     if (res.status === 200) {
       this.forbidden = { quotas: false, data: false };
       if (counted && this.pauses[plan]) {
@@ -785,25 +875,48 @@ export class MeteocatApp {
   async refreshQuotas(cfg, gen, deadline, { test = false } = {}) {
     const since = this.monotonic() - this.lastQuota;
     if (!test && !(since >= QUOTA_EVERY || (this.quotaDue && since >= QUOTA_GAP))) return null;
-    const res = await this.call('quotas', requestUrl('quotas'), cfg, gen, { deadline, test });
-    const { plans } = parseQuotas(res.text);
-    const server = this.serverNow();
+    // Counted in no plan (assumed): capped per 24 hours all the same (M2).
     const mono = this.monotonic();
-    for (const plan of PLANS) {
-      const q = plans[plan];
-      if (q) {
-        // A plan listed still keeps a hold from a 403 (24 h): the answer of
-        // the data decides, not the list.
-        this.state.counts[plan].told(server, q);
-      } else if (plan !== 'referencia') {
-        // Every key has the reference plan (apidocs); another one missing
-        // from the list is not in this key's plans.
-        this.holds[plan] = mono + NOT_IN_PLAN_HOLD;
-      }
+    this.quotaReads = this.quotaReads.filter((at) => mono - at < QUOTA_READS_WINDOW);
+    if (this.quotaReads.length >= QUOTA_READS_MAX) {
+      if (!test) return null;
+      const wait = this.quotaReads[0] + QUOTA_READS_WINDOW - mono;
+      throw new TextError(T.quotaCap(wait), { scope: 'item' });
     }
-    this.persist();
-    if (gen === this.gen) this.publishStatus();
-    return plans;
+    // Two weather requests at once read the quotas once (M4).
+    return this.share('quotas', async () => {
+      const res = await this.call('quotas', requestUrl('quotas'), cfg, gen, { deadline, test });
+      const { plans } = parseQuotas(res.text);
+      const server = this.serverNow();
+      // The plan names are matched by their prefix, unverified without a real
+      // key: a plan missing from the list is no proof that the key lacks it.
+      // Only its own budget applies; a 403 "Forbidden" on its data decides (I4).
+      this.unlisted = PLANS.filter((plan) => plan !== 'referencia' && !plans[plan]);
+      for (const plan of PLANS) {
+        if (plans[plan]) this.state.counts[plan].told(server, plans[plan]);
+      }
+      if (this.unlisted.length > 0) {
+        this.logger.info(`Meteocat quotas: no known plan name for ${this.unlisted.join(', ')}`);
+      }
+      this.persist();
+      if (gen === this.gen) this.publishStatus();
+      return plans;
+    });
+  }
+
+  /** Run `fn` once for `key`: a caller arriving while it runs shares its outcome. */
+  share(key, fn) {
+    let pending = this.reads.get(key);
+    if (!pending) {
+      pending = fn();
+      this.reads.set(key, pending);
+      pending
+        .finally(() => {
+          if (this.reads.get(key) === pending) this.reads.delete(key);
+        })
+        .catch(() => {});
+    }
+    return pending;
   }
 
   /** A reference list, read when missing or older than 30 days; an older copy serves meanwhile. */
@@ -816,6 +929,11 @@ export class MeteocatApp {
       if (slot) return slot.data;
       throw new TextError(held.text, { scope: 'item' });
     }
+    return this.share(key, () => this.readMeta(name, slot, cfg, gen, deadline));
+  }
+
+  async readMeta(name, slot, cfg, gen, deadline) {
+    const key = `meta:${name}`;
     try {
       const url = requestUrl(name, { serverMs: this.serverNow() });
       const res = await this.call(name, url, cfg, gen, { deadline });
@@ -986,10 +1104,18 @@ export class MeteocatApp {
         if (err.scope === 'plan') stoppedPlans.add(plan);
       }
     }
+    // A forecast stopped by its budget or a hold shows in the status (M1).
+    if (gen === this.gen) this.publishStatus();
     return { place, failure };
   }
 
-  async fetchDataset(place, dataset, cfg, gen, deadline) {
+  /** Read a data set of a place; two weather requests at once read it once (M4). */
+  fetchDataset(place, dataset, cfg, gen, deadline) {
+    const holdKey = `${this.slotKey(place, dataset)}:${dataset}`;
+    return this.share(holdKey, () => this.readDataset(place, dataset, cfg, gen, deadline));
+  }
+
+  async readDataset(place, dataset, cfg, gen, deadline) {
     const key = this.slotKey(place, dataset);
     const holdKey = `${key}:${dataset}`;
     const url = requestUrl(dataset, {

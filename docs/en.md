@@ -47,12 +47,19 @@ this integration: Gladys uses its next weather provider.
 
 ## 3. Quotas
 
-Meteocat counts the requests of each plan per calendar month (back to full on the 1st at 00:00 UTC). The
-integration:
+Meteocat counts the requests of each plan per calendar month (back to full on the 1st, at 00:00 UTC as far as
+the documentation tells). Unverified without a real key: whether `/quotes/v1/consum-actual` is counted in no
+plan, the names of the plans in its answer (matched by their start: "XEMA", "Predicció", "Referència"), the
+exact hour of the reset. The integration:
 
-- reads the quotas of the key (`/quotes/v1/consum-actual`, counted in no plan) at start, every 6 hours and
-  after a 403 or a 429; the limit of a plan is the lower of your budget and what Meteocat says is left
-  (minus 3, its count lags a few minutes);
+- reads the quotas of the key (`/quotes/v1/consum-actual`) at start, every 6 hours and after a 403 or a 429,
+  24 times in 24 hours at most (the test button included); the limit of a plan is the lower of your budget and
+  what Meteocat says is left (minus 3, its count lags a few minutes); a plan whose name it does not recognise
+  keeps your budget only, and the status says so (never taken as a plan the key lacks);
+- follows the month of the `Date` of Meteocat's successful answers; a `Date` more than a day off is followed
+  only once a second answer, 10 minutes later at least, agrees with it. A month reached by a jump (a clock or
+  a `Date` far ahead, a stop of more than a day across the 1st) starts with 2 requests per plan until Meteocat
+  tells the quota of the month, never with the whole budget; a clock set back never lowers a count;
 - spreads each plan over the month: at any time, at most the share of the month elapsed plus 4 requests;
 - counts each request in `/data` before it leaves; one request at a time, 1.1 s apart;
 - after a 429, pauses that plan only (`Retry-After`, else 15 minutes doubled, 6 hours at most).
@@ -68,16 +75,20 @@ One house, default settings: about 745 XEMA and 190 Predicció requests a month.
 | 403 page that is not Meteocat's (proxy)                                                | Never a refusal: that request waits (one interval, 10 min for a list).                                |
 | 5xx, no answer, an answer over 1 MB, unreadable                                        | That data set of that place waits 60 s, doubled up to 1 hour; nothing else is paused.                 |
 | Observation older than 2 hours                                                         | Not shown as the weather now: Gladys uses its next provider.                                          |
-| `/data` unreadable                                                                     | Nothing is sent; read again every 10 s.                                                               |
+| `/data` unreadable (read error, slow)                                                  | Nothing is sent; read again every 10 s.                                                               |
+| `/data/state.json` corrupt (not JSON, over 1 MB), 3 reads in a row                     | Started again: 2 requests per plan until Meteocat tells the quotas; a refused key is tried again.     |
 | `/data` not writable                                                                   | Nothing is sent before a first write succeeds; then 2 requests per 25 hours at most.                  |
 | Count of the month unreadable in `/data`                                               | 2 requests per plan until Meteocat tells the quota left.                                              |
+
+The status shows what holds the forecasts: a 429 pause, a budget reached, a forecast waiting after an error,
+a plan not found in the quotas.
 
 A value missing, marked invalid by the quality control of Meteocat (state "N") or not a number is left out,
 never sent as 0.
 
 ## 5. The "Test Meteocat" button
 
-Reads the quotas of the key (a request counted in no plan): says whether Meteocat accepts it and how many
+Reads the quotas of the key (a request assumed to be counted in no plan; 24 reads in 24 hours at most): says whether Meteocat accepts it and how many
 requests are left this month in each plan. A success lifts a refusal. Once per 30 seconds at most.
 
 ## 6. Privacy

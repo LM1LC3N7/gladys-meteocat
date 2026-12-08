@@ -2,7 +2,7 @@
 
 **Unofficial** [Gladys Assistant](https://gladysassistant.com) integration (type `weather`) that makes the
 **Servei Meteorològic de Catalunya** (Meteocat) the weather provider of Gladys for a house in Catalonia: the
-last observation of the nearest XEMA station, the hourly (72 h) and 8-day forecasts of the municipality, from
+last observation of the nearest XEMA station, the hourly (next 24 h kept by Gladys) and 8-day forecasts of the municipality, from
 the official [Meteocat API](https://apidocs.meteocat.gencat.cat) with **your own free key** ("Accés ciutadà",
 personal use). Not affiliated with the Servei Meteorològic de Catalunya.
 

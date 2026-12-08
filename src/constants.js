@@ -61,6 +61,19 @@ export const META_MAX_AGE = 30 * 86_400_000;
 // 6 hours (and after a 429), never twice within 10 minutes.
 export const QUOTA_EVERY = 6 * 3600_000;
 export const QUOTA_GAP = 10 * 60_000;
+// The quota reads are counted in no plan (assumed, not verified without a real
+// key): at most this many in 24 hours, the test button included.
+export const QUOTA_READS_MAX = 24;
+export const QUOTA_READS_WINDOW = 24 * 3600_000;
+
+// The Date header of a 2xx answer sets the server time when it is within a
+// day of the time expected (the last server time run on, else the wall
+// clock). A Date further off is followed only once a second 2xx answer, at
+// least 10 minutes later, agrees with it within 5 minutes: one odd Date (a
+// proxy, a cache) never moves the month (review r1, I2).
+export const DATE_TOLERANCE = 86_400_000;
+export const DATE_CONFIRM = 10 * 60_000;
+export const DATE_AGREE = 5 * 60_000;
 
 // An observation older than this is never served as the current conditions;
 // a kept forecast older than this is not served either.
@@ -111,6 +124,11 @@ export const NOT_IN_PLAN_HOLD = 24 * 3600_000;
 // /data: read within 2 s, else re-read every 10 s (one read at a time).
 export const STATE_READ_TIMEOUT = 2_000;
 export const STATE_RETRY = 10_000;
+// /data/state.json readable but not a JSON object (or too large) this many
+// times in a row: it will not mend itself. Started again from an unknown
+// count (a reserve of 2 calls per plan until Meteocat tells the quotas),
+// never zero, never blocked for good (review r1, M5).
+export const STATE_CORRUPT_TRIES = 3;
 // A weather request waits at most this long for /data.
 export const STATE_WAIT = 2_000;
 // The longest wait for the write of a call count (else: the reserve), and

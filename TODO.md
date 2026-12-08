@@ -45,6 +45,16 @@
   `/data`); outside Catalonia: an error, Gladys uses its next provider. Copies keyed by salted hashes of the
   codes.
 - Forecast days dated at local noon Europe/Madrid.
+- **Review r1 (2026-12-08)**: the time left of a request is a whole number of ms (`AbortSignal.timeout`), a
+  request that could not be prepared is taken back from the count. The server time follows only the `Date` of
+  a 2xx, within a day of the time expected, else once a second 2xx agrees 10 minutes later; a count moves to
+  the next month cleanly only when the time runs on (less than a day since the last time it saw), any other
+  move gives a reserve of 2 until the quotas (`lastMs` in /data); a month far in the future comes back to now
+  with its count kept. A plan missing from consum-actual is no longer held (its own budget, the 403 of its
+  data decides; said in the status). Quota reads capped at 24 per 24 hours (persisted). A quota answer
+  without `consultesRestants` keeps the limit read before. Two points at once share the reads in flight.
+  /data whose content is not a state (3 reads in a row) starts again from unknown counts (reserve of 2), the
+  refusal marks and pauses are lost then. The wiring lives in `src/wire.js`, tested on the fake Gladys.
 
 ## Before announcing
 
